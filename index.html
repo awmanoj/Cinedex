@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cinedex — ranked movies & series</title>
+<meta name="description" content="The top 1000 movies and top 500 TV series by IMDb weighted rating, with trailers, cast, crew, music and filters.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#movies" aria-label="Cinedex home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M13 12v8l7-4z"/></svg>
+    <span>Cinedex</span>
+  </a>
+  <nav class="tabs" role="tablist">
+    <a role="tab" href="#movies" data-tab="movies">Movies <small id="count-movies"></small></a>
+    <a role="tab" href="#series" data-tab="series">Series <small id="count-series"></small></a>
+  </nav>
+  <label class="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input id="q" type="search" placeholder="Search titles, actors, directors…  ( / )" autocomplete="off">
+  </label>
+</header>
+
+<section class="marquee" aria-label="Top 10">
+  <div class="marquee-head">
+    <h1 id="headline">The 1000 highest-rated films</h1>
+    <p id="subline" class="muted"></p>
+  </div>
+  <div class="reel" id="reel"></div>
+</section>
+
+<div class="layout">
+  <aside class="filters" id="filters" aria-label="Filters">
+    <div class="filters-head">
+      <h2>Filters</h2>
+      <button class="link" id="reset">Reset all</button>
+      <button class="icon close-filters" id="close-filters" aria-label="Close filters">✕</button>
+    </div>
+
+    <div class="fgroup">
+      <h3>People</h3>
+      <div class="person-pick">
+        <select id="person-role" aria-label="Person role">
+          <option value="any">Anyone</option>
+          <option value="cast">Actor / actress</option>
+          <option value="directors">Director</option>
+          <option value="creators">Creator</option>
+          <option value="writers">Writer</option>
+          <option value="music">Music composer</option>
+          <option value="lyrics">Lyricist</option>
+          <option value="singers">Singer</option>
+          <option value="producers">Producer</option>
+          <option value="cinematography">Cinematographer</option>
+        </select>
+        <div class="ac">
+          <input id="person-q" type="text" placeholder="Type a name…" autocomplete="off" aria-label="Person name">
+          <ul id="person-list" class="ac-list" role="listbox" hidden></ul>
+        </div>
+      </div>
+      <div id="person-chips" class="chips"></div>
+    </div>
+
+    <div class="fgroup">
+      <h3>Genre <span class="muted small">(match all)</span></h3>
+      <div id="genres" class="chips wrap"></div>
+    </div>
+
+    <div class="fgroup">
+      <h3>Year</h3>
+      <div class="range-row">
+        <input id="y-from" type="number" inputmode="numeric" placeholder="From" aria-label="From year">
+        <span>–</span>
+        <input id="y-to" type="number" inputmode="numeric" placeholder="To" aria-label="To year">
+      </div>
+      <div id="decades" class="chips wrap"></div>
+    </div>
+
+    <div class="fgroup">
+      <h3>Minimum rating <output id="r-out">any</output></h3>
+      <input id="r-min" type="range" min="0" max="9.5" step="0.1" value="0" aria-label="Minimum rating">
+    </div>
+
+    <div class="fgroup">
+      <h3>Language</h3>
+      <select id="lang"><option value="">All languages</option></select>
+    </div>
+    <div class="fgroup">
+      <h3>Country</h3>
+      <select id="country"><option value="">All countries</option></select>
+    </div>
+    <div class="fgroup">
+      <label class="check"><input type="checkbox" id="has-trailer"> Only titles with a trailer</label>
+    </div>
+  </aside>
+
+  <main class="results">
+    <div class="toolbar">
+      <button class="btn ghost open-filters" id="open-filters">Filters <span id="fcount"></span></button>
+      <p id="status" class="status" aria-live="polite">Loading…</p>
+      <label class="sort">Sort
+        <select id="sort">
+          <option value="rank">Rank</option>
+          <option value="rating">Rating</option>
+          <option value="votes">Most votes</option>
+          <option value="new">Newest</option>
+          <option value="old">Oldest</option>
+          <option value="title">Title A–Z</option>
+        </select>
+      </label>
+      <div class="view-toggle" role="group" aria-label="View">
+        <button data-view="grid" class="on" aria-label="Grid view">▦</button>
+        <button data-view="list" aria-label="List view">☰</button>
+      </div>
+    </div>
+    <div id="active" class="chips active"></div>
+    <div id="grid" class="grid"></div>
+    <div id="sentinel" class="sentinel"></div>
+    <p id="empty" class="empty" hidden>No titles match these filters. <button class="link" id="reset2">Reset filters</button></p>
+  </main>
+</div>
+
+<dialog id="detail" aria-label="Title details">
+  <div class="d-wrap" id="d-body"></div>
+</dialog>
+
+<footer class="foot">
+  <p>Rankings from the <a href="https://developer.imdb.com/non-commercial-datasets/" target="_blank" rel="noopener">IMDb non-commercial datasets</a> using IMDb's weighted-rating formula. Posters and trailers come from IMDb, plots from Wikipedia, and languages from Wikidata. For personal, non-commercial use. <span id="gen"></span></p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
