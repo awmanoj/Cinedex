@@ -53,7 +53,7 @@ Both scripts use only the Python standard library.
 | Rank, rating, votes, year, runtime, genres | IMDb non-commercial datasets |
 | Directors, writers, cast (+ character), composer, producers, DoP, editor | IMDb datasets (`title.crew`, `title.principals`) |
 | Poster, trailer video + thumbnail | IMDb suggestion endpoint (`v3.sg.media-imdb.com`) |
-| YouTube trailer id, original language, country | Wikidata |
+| YouTube trailer id, original language, country, Wikipedia article | Wikidata (queried through the [QLever](https://qlever.dev) SPARQL mirror) |
 | Plot summary | Wikipedia page summary |
 | Singers, lyricists | Wikipedia soundtrack track listings + prose (strong for Indian films; sparse elsewhere) |
 

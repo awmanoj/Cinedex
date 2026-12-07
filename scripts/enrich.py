@@ -5,7 +5,7 @@
 
 Sources (all cached under .cache/ so re-runs are cheap):
   - IMDb suggestion endpoint   -> poster image, trailer video ids + thumbnails
-  - Wikidata API               -> YouTube trailer id, original language, country, Wikipedia article
+  - Wikidata (QLever mirror)   -> YouTube trailer id, original language, country, Wikipedia article
   - Wikipedia                  -> short plot, soundtrack singers + lyricists (track listings)
 Writes data/movies.json and data/series.json for the web app.
 """
@@ -124,66 +124,109 @@ def imdb_one(t):
     return {"poster": (hit.get("i") or {}).get("imageUrl"), "videos": vids, "videoCount": hit.get("vt", 0)}
 
 
-# ---------- Wikidata (MediaWiki API; avoids the rate-limited SPARQL service) ----------
-WD_API = "https://www.wikidata.org/w/api.php?format=json&"
+# ---------- Wikidata (via the QLever SPARQL mirror; query.wikidata.org is heavily rate-limited) ----------
+SPARQL = "https://qlever.dev/api/wikidata"
+WD_QUERY = """PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX ps: <http://www.wikidata.org/prop/statement/>
+PREFIX pq: <http://www.wikidata.org/prop/qualifier/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX schema: <http://schema.org/>
+SELECT ?imdb ?yt ?ytRole ?langLabel ?countryLabel ?article WHERE {
+  VALUES ?imdb { %s }
+  ?f wdt:P345 ?imdb .
+  OPTIONAL { ?f p:P1651 ?yts . ?yts ps:P1651 ?yt . OPTIONAL { ?yts pq:P3831 ?ytRole } }
+  OPTIONAL { ?f wdt:P364 ?lang . ?lang rdfs:label ?langLabel . FILTER(LANG(?langLabel) = "en") }
+  OPTIONAL { ?f wdt:P495 ?country . ?country rdfs:label ?countryLabel . FILTER(LANG(?countryLabel) = "en") }
+  OPTIONAL { ?article schema:about ?f ; schema:isPartOf <https://en.wikipedia.org/> }
+}"""
+LANG_ALIASES = {"Standard Chinese": "Mandarin", "Mandarin Chinese": "Mandarin", "Modern Greek": "Greek"}
 
 
-def wd_qid(imdb_id):
-    d = get(WD_API + "action=query&list=search&srlimit=1&srsearch=haswbstatement:P345=" + imdb_id)
-    hits = (d or {}).get("query", {}).get("search", [])
-    return hits[0]["title"] if hits else None
-
-
-def wd_entities(ids, props, extra=""):
-    out = {}
-    ids = list(ids)
-    for s in range(0, len(ids), 50):
-        d = get(WD_API + f"action=wbgetentities&props={props}&ids=" + "|".join(ids[s:s + 50]) + extra)
-        out.update((d or {}).get("entities", {}))
-    return out
+def norm_lang(v):
+    v = re.sub(r"^(American|British|Australian|Indian|Canadian) English$", "English", v)
+    v = re.sub(r"^(Brazilian|European) Portuguese$", "Portuguese", v)
+    v = re.sub(r"^(Mexican|Latin American|Peninsular) Spanish$", "Spanish", v)
+    return LANG_ALIASES.get(v, v)
 
 
 def fetch_wikidata(ids):
     cache = load_cache("wikidata.json")
     todo = [i for i in ids if i not in cache]
     print(f"wikidata: {len(todo)} to fetch", flush=True)
-    if not todo:
-        return cache
-    qids = cached_parallel("wikidata_qid.json", todo, wd_qid, workers=4, label="wikidata ids")
-    found = {t: qids[t] for t in todo if qids.get(t)}
-    ents = wd_entities(set(found.values()), "claims|sitelinks", "&sitefilter=enwiki")
-
-    def vals(e, prop):
-        for c in e.get("claims", {}).get(prop, []):
-            v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
-            if v is not None:
-                yield c, v
-
-    label_ids = {v["id"] for e in ents.values() for prop in ("P364", "P495") for _, v in vals(e, prop)}
-    labels = {k: v.get("labels", {}).get("en", {}).get("value")
-              for k, v in wd_entities(label_ids, "labels", "&languages=en").items()}
-    for t in todo:
-        if t not in qids:          # lookup failed this run; retry next time
+    step = 250
+    for s in range(0, len(todo), step):
+        chunk = todo[s:s + step]
+        q = WD_QUERY % " ".join(f'"{t}"' for t in chunk)
+        try:
+            d = get(SPARQL + "?query=" + urllib.parse.quote(q), accept="application/sparql-results+json")
+        except Exception as e:
+            print(f"  wikidata chunk failed ({e}); re-run to retry", flush=True)
             continue
-        e = ents.get(found.get(t), {})
-        yt = []
-        for c, v in vals(e, "P1651"):
-            roles = [q["datavalue"]["value"]["id"] for q in c.get("qualifiers", {}).get("P3831", []) if "datavalue" in q]
-            yt.append([v, "Q622550" in roles])
-        cache[t] = {
-            "yt": yt,
-            "lang": [labels[v["id"]] for _, v in vals(e, "P364") if labels.get(v["id"])],
-            "country": [labels[v["id"]] for _, v in vals(e, "P495") if labels.get(v["id"])],
-            "wiki": (e.get("sitelinks", {}).get("enwiki", {}).get("title") or "").replace(" ", "_") or None,
-        }
-    save_cache("wikidata.json", cache)
+        acc = {t: {"yt": [], "lang": [], "country": [], "wiki": None} for t in chunk}
+        for b in d["results"]["bindings"]:
+            r = acc[b["imdb"]["value"]]
+            if "yt" in b:
+                item = [b["yt"]["value"], b.get("ytRole", {}).get("value", "").endswith("Q622550")]
+                if item not in r["yt"]:
+                    r["yt"].append(item)
+            for k, src in (("lang", "langLabel"), ("country", "countryLabel")):
+                v = b.get(src, {}).get("value")
+                if v:
+                    v = norm_lang(v) if k == "lang" else v
+                    if v not in r[k]:
+                        r[k].append(v)
+            if "article" in b:
+                r["wiki"] = urllib.parse.unquote(b["article"]["value"].rsplit("/", 1)[-1])
+        cache.update(acc)
+        save_cache("wikidata.json", cache)
+        print(f"  {min(s + step, len(todo))}/{len(todo)}", flush=True)
     return cache
 
 
 # ---------- Wikipedia: summary + soundtrack track listings ----------
-def wiki_summary(t):
-    d = get("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(t, safe=""))
-    return (d or {}).get("extract")
+WP_API = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&"
+
+
+def wp_query(titles, params, batch):
+    """Batched MediaWiki query. Returns {requested title: page dict}, following normalisation + redirects."""
+    out = {}
+    titles = list(dict.fromkeys(t for t in titles if t))
+    for s in range(0, len(titles), batch):
+        chunk = titles[s:s + batch]
+        url = WP_API + params + "&titles=" + urllib.parse.quote("|".join(t.replace("_", " ") for t in chunk))
+        try:
+            d = get(url)
+        except Exception as e:
+            print(f"  wikipedia batch failed ({e}); re-run to retry", flush=True)
+            continue
+        q = (d or {}).get("query", {})
+        hop = {r["from"]: r["to"] for r in q.get("normalized", []) + q.get("redirects", [])}
+        pages = {pg["title"]: pg for pg in q.get("pages", [])}
+        for t in chunk:
+            name = t.replace("_", " ")
+            for _ in range(3):
+                name = hop.get(name, name)
+            out[t] = pages.get(name, {})
+        if (s // batch) % 10 == 9:
+            print(f"  {min(s + batch, len(titles))}/{len(titles)}", flush=True)
+        time.sleep(0.5)
+    return out
+
+
+def fetch_summaries(titles):
+    cache = load_cache("wikipedia.json")
+    todo = [t for t in dict.fromkeys(titles) if t and t not in cache]
+    print(f"wikipedia summaries: {len(todo)} to fetch", flush=True)
+    for t, pg in wp_query(todo, "prop=extracts&exintro=1&explaintext=1&exlimit=20", 20).items():
+        cache[t] = (pg.get("extract") or "").strip() or None
+    save_cache("wikipedia.json", cache)
+    return cache
+
+
+def page_text(pg):
+    revs = pg.get("revisions") or [{}]
+    return revs[0].get("slots", {}).get("main", {}).get("content", "")
 
 
 LINK = re.compile(r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]")
@@ -227,11 +270,6 @@ def parse_tracks(text):
     return {"singers": top(singers), "lyricists": top(lyricists)}
 
 
-def wiki_raw(t):
-    return fetch("https://en.wikipedia.org/w/index.php?action=raw&title=" + urllib.parse.quote(t, safe=""),
-                 accept="text/plain") or ""
-
-
 SOUNDTRACK_LINK = re.compile(r"(?:\{\{\s*(?:main|further|see also)\s*\||\[\[)([^\]|}]*?(?:soundtrack|songs|music)\)?)", re.I)
 
 
@@ -252,21 +290,43 @@ def prose_lyricists(text):
     return out[:6]
 
 
-def wiki_tracks(t):
-    """Track listings in the film article, plus its linked '(soundtrack)' article if there is one."""
-    text = wiki_raw(t)
+def soundtrack_credits(text):
     res = parse_tracks(text)
     res["lyricists"] += [n for n in prose_lyricists(text) if n not in res["lyricists"]]
+    return res
+
+
+def soundtrack_page(text, own):
     for m in SOUNDTRACK_LINK.finditer(text):
         target = m.group(1).strip()
-        if "(" in target and "soundtrack" in target.lower() and target.replace(" ", "_") != t:
-            sub_text = wiki_raw(target.replace(" ", "_"))
-            sub = parse_tracks(sub_text)
-            sub["lyricists"] += [n for n in prose_lyricists(sub_text) if n not in sub["lyricists"]]
-            for k in ("singers", "lyricists"):
-                res[k] += [n for n in sub[k] if n not in res[k]]
-            break
-    return res
+        if "(" in target and "soundtrack" in target.lower() and target.replace(" ", "_") != own:
+            return target.replace(" ", "_")
+    return None
+
+
+def fetch_tracks(titles):
+    """Track listings in each film article, plus its linked '(soundtrack)' article if there is one."""
+    cache = load_cache("wiki_tracks.json")
+    todo = [t for t in dict.fromkeys(titles) if t and t not in cache]
+    print(f"wikipedia soundtracks: {len(todo)} to fetch", flush=True)
+    rv = "prop=revisions&rvprop=content&rvslots=main"
+    mains = wp_query(todo, rv, 50)
+    res, subs = {}, {}
+    for t, pg in mains.items():
+        text = page_text(pg)
+        res[t] = soundtrack_credits(text)
+        sub = soundtrack_page(text, t)
+        if sub:
+            subs[t] = sub
+    print(f"  following {len(subs)} soundtrack articles", flush=True)
+    sub_pages = wp_query(list(subs.values()), rv, 50)
+    for t, sub in subs.items():
+        extra = soundtrack_credits(page_text(sub_pages.get(sub, {})))
+        for k in ("singers", "lyricists"):
+            res[t][k] += [n for n in extra[k] if n not in res[t][k]]
+    cache.update(res)
+    save_cache("wiki_tracks.json", cache)
+    return cache
 
 
 def pick_trailer(videos):
@@ -283,8 +343,8 @@ def main():
     imdb = cached_parallel("imdb_suggest.json", ids, imdb_one, workers=8, label="imdb posters+trailers")
     wd = fetch_wikidata(ids)
     wiki_titles = [(wd.get(i) or {}).get("wiki") for i in ids]
-    wiki = cached_parallel("wikipedia.json", wiki_titles, wiki_summary, label="wikipedia summaries")
-    tracks = cached_parallel("wiki_tracks.json", wiki_titles, wiki_tracks, label="wikipedia soundtracks")
+    wiki = fetch_summaries(wiki_titles)
+    tracks = fetch_tracks(wiki_titles)
 
     for key, lst in lists.items():
         for x in lst:
