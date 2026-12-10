@@ -137,6 +137,15 @@ h1,h2,h3,.brand,.num,.title-font{font-family:Archivo,Inter,sans-serif}
 .frame:hover .mk button,.frame:focus-within .mk button,.mk button.on{display:grid}
 @media (hover:none){.mk button{display:grid}}
 .mk button:hover{border-color:#fff}
+.mk button{position:relative}
+.mk button[data-tip]::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;
+  background:rgba(0,0,0,.85);color:#fff;font:600 12px/1 Inter,sans-serif;padding:6px 8px;border-radius:6px;
+  opacity:0;transform:translateY(-3px);transition:opacity .12s,transform .12s;pointer-events:none}
+.mk button[data-tip]:hover::after,.mk button[data-tip]:focus-visible::after{opacity:1;transform:none}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100;display:flex;align-items:center;gap:14px;
+  max-width:calc(100vw - 28px);background:var(--ink);color:var(--bg);padding:11px 16px;border-radius:10px;box-shadow:var(--shadow);font-size:14px}
+.toast[hidden]{display:none}
+.toast .link{color:var(--accent);padding:0}
 .mk button.on{border-color:transparent}
 .mk button.mk-want.on{background:var(--accent)}
 .mk button.mk-seen.on{background:#2f9e62}

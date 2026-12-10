@@ -25,12 +25,27 @@ let marks = store.get('ts.marks', {}), hideSkip = store.get('ts.hideSkip', true)
 function markBar(x, big) {
   const m = marks[x.id];
   return `<div class="mk${big ? ' big' : ''}" role="group" aria-label="My list">${Object.entries(MARKS).map(([k, v]) =>
-    `<button type="button" class="mk-${k}${m === k ? ' on' : ''}" data-mark="${k}" data-mid="${esc(x.id)}" aria-pressed="${m === k}" title="${v.label}" aria-label="${v.label}"><i>${v.icon}</i>${big ? `<span>${v.label}</span>` : ''}</button>`).join('')}</div>`;
+    `<button type="button" class="mk-${k}${m === k ? ' on' : ''}" data-mark="${k}" data-mid="${esc(x.id)}" aria-pressed="${m === k}" aria-label="${v.label}"${big ? '' : ` data-tip="${v.label}"`}><i>${v.icon}</i>${big ? `<span>${v.label}</span>` : ''}</button>`).join('')}</div>`;
+}
+const DONE = { want: 'Added to Watchlist', seen: 'Marked as watched', skip: 'Marked not for me · hidden from results' };
+let toastTimer;
+function toast(msg, undo) {
+  const t = $('#toast'), d = $('#detail');
+  (d.open ? d : document.body).append(t);   // a modal dialog sits in the top layer, above anything outside it
+  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="link" id="toast-undo">Undo</button>' : ''}`;
+  t.hidden = false;
+  if (undo) $('#toast-undo').onclick = () => { undo(); t.hidden = true; };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4000);
 }
 function setMark(id, k) {
-  if (marks[id] === k) delete marks[id]; else marks[id] = k;
+  const prev = marks[id], next = prev === k ? undefined : k;
+  applyMark(id, next);
+  const title = DATA[tab]?.items.find(i => i.id === id)?.title || 'Title';
+  toast(next ? `${title}: ${DONE[next]}` : `${title}: removed from ${MARKS[k].label}`, () => applyMark(id, prev));
+}
+function applyMark(id, m) {
+  if (m) marks[id] = m; else delete marks[id];
   store.set('ts.marks', marks);
-  const m = marks[id];
   document.querySelectorAll(`[data-mid="${id}"]`).forEach(b => { const on = b.dataset.mark === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   document.querySelectorAll(`.frame[data-id="${id}"]`).forEach(f => { f.classList.remove('m-want', 'm-seen', 'm-skip'); if (m) f.classList.add(`m-${m}`); });
   renderMine();   // counts only: the card stays put until the next filter change, so a mis-click is easy to undo
