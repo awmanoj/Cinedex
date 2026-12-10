@@ -8,14 +8,48 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
                 set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const ROLES = { cast:'Cast', directors:'Director', creators:'Creator', writers:'Writer', music:'Music', lyrics:'Lyrics',
-                singers:'Singer', producers:'Producer', cinematography:'Cinematography', editing:'Editor' };
+                singers:'Singer / performer', producers:'Producer', cinematography:'Cinematography', editing:'Editor' };
 const PAGE = 60;
 const years = (x, open) => x.endYear && x.endYear !== x.year ? `${x.year}–${x.endYear}` : (x.type === 'tvSeries' && !x.endYear ? `${x.year}–${open}` : x.year);
 const DATA = {};            // tab -> {items, people, langs, countries, genres, generated}
-const fresh = () => ({ q:'', people:[], genres:new Set(), yFrom:null, yTo:null, rMin:0, lang:'', country:'', trailer:false });
+const fresh = () => ({ q:'', people:[], genres:new Set(), yFrom:null, yTo:null, rMin:0, lang:'', country:'', trailer:false, mine:'' });
 const STATE = { movies: fresh(), series: fresh() };
 let tab = 'movies', view = store.get('ts.view', 'grid'), sort = store.get('ts.sort', 'rank');
 let results = [], shown = 0;
+
+/* ---------- my list (local only) ---------- */
+// marks: imdbId -> 'seen' | 'want' | 'skip'. IMDb ids are unique across movies and series, so one map serves both tabs.
+const MARKS = { want: { label: 'Watchlist', icon: '+' }, seen: { label: 'Watched', icon: '✓' }, skip: { label: 'Not for me', icon: '⊘' } };
+const MINE = { ...MARKS, none: { label: 'Unmarked' } };
+let marks = store.get('ts.marks', {}), hideSkip = store.get('ts.hideSkip', true);
+function markBar(x, big) {
+  const m = marks[x.id];
+  return `<div class="mk${big ? ' big' : ''}" role="group" aria-label="My list">${Object.entries(MARKS).map(([k, v]) =>
+    `<button type="button" class="mk-${k}${m === k ? ' on' : ''}" data-mark="${k}" data-mid="${esc(x.id)}" aria-pressed="${m === k}" title="${v.label}" aria-label="${v.label}"><i>${v.icon}</i>${big ? `<span>${v.label}</span>` : ''}</button>`).join('')}</div>`;
+}
+function setMark(id, k) {
+  if (marks[id] === k) delete marks[id]; else marks[id] = k;
+  store.set('ts.marks', marks);
+  const m = marks[id];
+  document.querySelectorAll(`[data-mid="${id}"]`).forEach(b => { const on = b.dataset.mark === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  document.querySelectorAll(`.frame[data-id="${id}"]`).forEach(f => { f.classList.remove('m-want', 'm-seen', 'm-skip'); if (m) f.classList.add(`m-${m}`); });
+  renderMine();   // counts only: the card stays put until the next filter change, so a mis-click is easy to undo
+}
+function exportMarks() {
+  const blob = new Blob([JSON.stringify({ app: 'cinedex', version: 1, exported: new Date().toISOString(), marks }, null, 1)], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `cinedex-my-list-${new Date().toISOString().slice(0, 10)}.json` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function importMarks(file) {
+  try {
+    const data = JSON.parse(await file.text()), inc = data?.marks;
+    if (!inc || typeof inc !== 'object') throw new Error('no marks in file');
+    let n = 0;
+    for (const [id, v] of Object.entries(inc)) if (/^tt\d+$/.test(id) && MARKS[v]) { marks[id] = v; n++; }
+    store.set('ts.marks', marks); render();
+    alert(`Imported ${n} title${n === 1 ? '' : 's'}.`);
+  } catch (e) { alert(`Couldn't import that file: ${e.message}`); }
+}
 
 /* ---------- data ---------- */
 async function load(t) {
@@ -54,11 +88,12 @@ async function load(t) {
 }
 
 /* ---------- filtering ---------- */
-function filtered(skipGenres = false) {
+function filtered(skip = {}) {
   const s = STATE[tab], d = DATA[tab], q = s.q.trim().toLowerCase();
   return d.items.filter(x =>
+    (skip.mine || (s.mine ? (s.mine === 'none' ? !marks[x.id] : marks[x.id] === s.mine) : !(hideSkip && marks[x.id] === 'skip'))) &&
     (!q || x._text.includes(q)) &&
-    (skipGenres || [...s.genres].every(g => x.genres.includes(g))) &&
+    (skip.genres || [...s.genres].every(g => x.genres.includes(g))) &&
     (s.yFrom == null || (x.year ?? 0) >= s.yFrom) &&
     (s.yTo == null || (x.year ?? 9999) <= s.yTo) &&
     x.rating >= s.rMin &&
@@ -94,8 +129,9 @@ function card(x) {
   const leadLabel = tab === 'series' ? (x.creators?.length ? 'Created by' : 'Starring') : 'Dir.';
   const yr = years(x, '');
   const cast = tab === 'series' && !x.creators?.length ? '' : names(x.cast, 3);
-  return `<article class="frame" tabindex="0" data-id="${esc(x.id)}" aria-label="${esc(x.title)}">
-    ${shot(x)}
+  const m = marks[x.id];
+  return `<article class="frame${m ? ` m-${m}` : ''}" tabindex="0" data-id="${esc(x.id)}" aria-label="${esc(x.title)}">
+    ${shot(x)}${markBar(x)}
     <div class="meta">
       <h3>${esc(x.title)} <span>${esc(yr ?? '')}</span></h3>
       <div class="line"><span class="star">★ <b>${x.rating.toFixed(1)}</b></span><span>${fmtVotes(x.votes)} votes</span>
@@ -123,11 +159,11 @@ function render() {
 
   // genre chips with counts in the current result set (ignoring the genre filter itself)
   const counts = new Map();
-  for (const x of filtered(true)) {
+  for (const x of filtered({ genres: true })) {
     if ([...s.genres].every(g => x.genres.includes(g))) x.genres.forEach(g => counts.set(g, (counts.get(g) || 0) + 1));
   }
   $('#genres').innerHTML = d.genres.map(([g]) =>
-    `<button class="chip${s.genres.has(g) ? ' on' : ''}" data-genre="${esc(g)}">${esc(g)}<span class="n">${counts.get(g) || 0}</span></button>`).join('');
+    `<button class="chip${s.genres.has(g) ? ' on' : ''}${counts.get(g) ? '' : ' zero'}" data-genre="${esc(g)}">${esc(g)}<span class="n">${counts.get(g) || 0}</span></button>`).join('');
 
   // decades
   const decs = [...new Set(d.items.map(x => Math.floor((x.year || 2000) / 10) * 10))].sort();
@@ -136,6 +172,7 @@ function render() {
 
   // active filter chips
   const act = [];
+  if (s.mine) act.push(`<button class="chip on x" data-clear="mine">${MINE[s.mine].label}</button>`);
   if (s.q) act.push(`<button class="chip on x" data-clear="q">“${esc(s.q)}”</button>`);
   s.people.forEach((p, i) => act.push(`<button class="chip on x" data-clear="person" data-i="${i}">${esc(p.name)}${p.role !== 'any' ? ` · ${esc(ROLES[p.role])}` : ''}</button>`));
   s.genres.forEach(g => act.push(`<button class="chip on x" data-clear="genre" data-g="${esc(g)}">${esc(g)}</button>`));
@@ -146,8 +183,18 @@ function render() {
   if (s.trailer) act.push(`<button class="chip on x" data-clear="trailer">Has trailer</button>`);
   $('#active').innerHTML = act.join('');
   $('#fcount').textContent = act.length ? `(${act.length})` : '';
+  renderMine();
   $('#person-chips').innerHTML = s.people.map((p, i) =>
     `<button class="chip on x" data-clear="person" data-i="${i}">${esc(p.name)}${p.role !== 'any' ? ` · ${esc(ROLES[p.role])}` : ''}</button>`).join('');
+}
+
+function renderMine() {
+  const s = STATE[tab], counts = { want: 0, seen: 0, skip: 0, none: 0 };
+  for (const x of filtered({ mine: true })) counts[marks[x.id] || 'none']++;
+  $('#mine').innerHTML = Object.entries(MINE).map(([k, v]) =>
+    `<button class="chip mine-${k}${s.mine === k ? ' on' : ''}${counts[k] ? '' : ' zero'}" data-mine="${k}">${v.label}<span class="n">${counts[k]}</span></button>`).join('');
+  $('#hide-skip').checked = hideSkip;
+  $('#hide-skip').disabled = !!s.mine;
 }
 
 function syncControls() {
@@ -214,10 +261,11 @@ function openDetail(id, push = true) {
           <span class="star">★ <b>${x.rating.toFixed(1)}</b></span><span>${x.votes.toLocaleString()} votes</span>
           <span>${esc(yr ?? '')}</span>${x.runtime ? `<span>${fmtRuntime(x.runtime)}${isS ? ' / ep' : ''}</span>` : ''}
           ${x.type === 'tvMiniSeries' ? '<span>Mini-series</span>' : ''}</div>
+        ${markBar(x, true)}
         <div class="chips" style="margin-bottom:14px">${x.genres.map(g => `<button class="chip" data-genre-go="${esc(g)}">${esc(g)}</button>`).join('')}
           ${x.languages.map(l => `<button class="chip" data-lang-go="${esc(l)}">${esc(l)}</button>`).join('')}
           ${x.countries.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
-        ${x.plot ? `<p class="d-plot">${esc(x.plot)}</p>` : ''}
+        ${x.plot ? `<p class="d-plot clamp" id="d-plot">${esc(x.plot)}</p>${x.plot.length > 420 ? '<button class="link more" id="d-more">More</button>' : ''}` : ''}
         <div class="credits">
           ${credit('creators', 'Created by', x, false)}
           ${credit('directors', isS ? 'Directors' : (x.directors.length > 1 ? 'Directors' : 'Director'), x, false)}
@@ -225,7 +273,7 @@ function openDetail(id, push = true) {
           ${credit('writers', 'Writers', x, true)}
           ${credit('music', 'Music', x, false)}
           ${credit('lyrics', 'Lyrics', x, false)}
-          ${credit('singers', 'Singers', x, false)}
+          ${credit('singers', 'Singers & performers', x, false)}
           ${credit('producers', 'Producers', x, true)}
           ${credit('cinematography', 'Cinematography', x, false)}
           ${credit('editing', 'Editing', x, false)}
@@ -279,6 +327,14 @@ $('#r-min').addEventListener('input', e => { S().rMin = +e.target.value; $('#r-o
 $('#lang').addEventListener('change', e => { S().lang = e.target.value; rerender(); });
 $('#country').addEventListener('change', e => { S().country = e.target.value; rerender(); });
 $('#has-trailer').addEventListener('change', e => { S().trailer = e.target.checked; rerender(); });
+$('#hide-skip').addEventListener('change', e => { hideSkip = e.target.checked; store.set('ts.hideSkip', hideSkip); rerender(); });
+$('#export').addEventListener('click', exportMarks);
+$('#import').addEventListener('click', () => $('#import-file').click());
+$('#import-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importMarks(f); });
+// keep several open tabs in step
+window.addEventListener('storage', e => {
+  if (e.key === 'ts.marks') { marks = store.get('ts.marks', {}); if (DATA[tab]) render(); }
+});
 $('#sort').addEventListener('change', e => { sort = e.target.value; store.set('ts.sort', sort); rerender(); });
 document.querySelector('.view-toggle').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -300,9 +356,13 @@ document.addEventListener('click', e => {
     const s = S();
     ({ q: () => s.q = '', person: () => s.people.splice(+c.dataset.i, 1), genre: () => s.genres.delete(c.dataset.g),
        year: () => s.yFrom = s.yTo = null, rating: () => s.rMin = 0, lang: () => s.lang = '', country: () => s.country = '',
-       trailer: () => s.trailer = false })[c.dataset.clear]();
+       trailer: () => s.trailer = false, mine: () => s.mine = '' })[c.dataset.clear]();
     syncControls(); return rerender();
   }
+  const mk = e.target.closest('[data-mark]');
+  if (mk) return setMark(mk.dataset.mid, mk.dataset.mark);
+  const mn = e.target.closest('[data-mine]');
+  if (mn) { const s = S(); s.mine = s.mine === mn.dataset.mine ? '' : mn.dataset.mine; return rerender(); }
   const card = e.target.closest('.frame');
   if (card) return openDetail(card.dataset.id);
 });
@@ -320,6 +380,7 @@ document.addEventListener('error', e => {
 const dlg = $('#detail');
 dlg.addEventListener('click', e => {
   if (e.target === dlg || e.target.closest('.d-close')) { history.pushState(null, '', `#${tab}`); return closeDetail(); }
+  if (e.target.id === 'd-more') { const pl = $('#d-plot'); pl.classList.toggle('clamp'); e.target.textContent = pl.classList.contains('clamp') ? 'More' : 'Less'; return; }
   const srcBtn = e.target.closest('[data-src]');
   if (srcBtn) return play(JSON.parse($('#d-body').dataset.sources)[+srcBtn.dataset.src]);
   const vid = e.target.closest('[data-vid]');

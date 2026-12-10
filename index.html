@@ -43,6 +43,17 @@
     </div>
 
     <div class="fgroup">
+      <h3>My list <span class="muted small">on this device</span></h3>
+      <div id="mine" class="chips wrap"></div>
+      <label class="check mine-hide"><input type="checkbox" id="hide-skip"> Hide “not for me”</label>
+      <div class="mine-io">
+        <button class="link" id="export" title="Download your list as a JSON file">Export</button>
+        <button class="link" id="import" title="Merge a previously exported list">Import</button>
+        <input type="file" id="import-file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+
+    <div class="fgroup">
       <h3>People</h3>
       <div class="person-pick">
         <select id="person-role" aria-label="Person role">
@@ -53,7 +64,7 @@
           <option value="writers">Writer</option>
           <option value="music">Music composer</option>
           <option value="lyrics">Lyricist</option>
-          <option value="singers">Singer</option>
+          <option value="singers">Singer / performer</option>
           <option value="producers">Producer</option>
           <option value="cinematography">Cinematographer</option>
         </select>
