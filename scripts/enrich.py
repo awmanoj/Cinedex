@@ -329,6 +329,24 @@ def fetch_tracks(titles):
     return cache
 
 
+NOT_A_PERSON = re.compile(r"^(the )?(cast|ensemble|company|choir|various artists?|score|original .*|.* (version|remix|album|soundtrack))$", re.I)
+
+
+def tidy_people(names, x):
+    """Drop parsing debris: film titles, 'Cast', half-split names ('Pasek' when 'Benj Pasek' exists)."""
+    titles = {x["title"].lower(), (x.get("originalTitle") or "").lower()}
+    out = []
+    for n in names:
+        n = re.sub(r"\s*[(\[].*$", "", n).strip(" ,.-")          # unbalanced '(feat. …' tails
+        n = re.sub(r"\s+(ft\.?|feat\.?|with)\s+.*$", "", n, flags=re.I)
+        n = re.sub(r"\s+", " ", n).strip(" ,.-()")
+        if len(n) < 3 or (" " not in n and len(n) < 4) or n.lower() in titles or NOT_A_PERSON.match(n) or n in out:
+            continue
+        out.append(n)
+    multi = [n for n in out if " " in n]
+    return [n for n in out if " " in n or not any(n in m.split() for m in multi)]
+
+
 def pick_trailer(videos):
     for v in videos:
         if re.search(r"trailer", v.get("title") or "", re.I):
@@ -368,7 +386,7 @@ def main():
             for role, src in (("lyrics", "lyricists"), ("singers", "singers")):
                 have = {p["name"].lower() for p in x[role]}
                 x[role] += [{"id": known.get(n.lower(), "wp:" + n.lower().replace(" ", "_")), "name": n}
-                            for n in st.get(src, []) if n.lower() not in have]
+                            for n in tidy_people(st.get(src, []), x) if n.lower() not in have]
 
         stats = {f: sum(1 for x in lst if x[f]) for f in
                  ("poster", "trailer", "youtube", "plot", "languages", "music", "lyrics", "singers")}
